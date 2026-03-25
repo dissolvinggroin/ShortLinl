@@ -26,7 +26,9 @@ func NewStorage() *Storage {
 }
 
 func (s *Storage) ensureDataDir() {
-	os.MkdirAll(dataDir, 0755)
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
+		panic("storage: cannot create data dir: " + err.Error())
+	}
 }
 
 func (s *Storage) filePath(name string) string {
@@ -92,37 +94,47 @@ func (s *Storage) NextUserID() int {
 }
 
 func (s *Storage) AddUser(u models.User) {
+	s.mu.Lock()
 	s.Users = append(s.Users, u)
+	s.mu.Unlock()
 	s.SaveAll()
 }
 
 func (s *Storage) UpdateUser(id int, username, email string) bool {
+	s.mu.Lock()
 	for i, u := range s.Users {
 		if u.ID == id {
 			s.Users[i].Username = username
 			s.Users[i].Email = email
+			s.mu.Unlock()
 			s.SaveAll()
 			return true
 		}
 	}
+	s.mu.Unlock()
 	return false
 }
 
 func (s *Storage) DeleteUser(id int) bool {
+	s.mu.Lock()
 	for i, u := range s.Users {
 		if u.ID == id {
 			s.Users = append(s.Users[:i], s.Users[i+1:]...)
+			s.deleteUserLinks(id)
+			s.mu.Unlock()
 			s.SaveAll()
 			return true
 		}
 	}
+	s.mu.Unlock()
 	return false
 }
 
 func (s *Storage) GetUserByID(id int) *models.User {
-	for _, u := range s.Users {
-		if u.ID == id {
-			return &u
+	for i := range s.Users {
+		if s.Users[i].ID == id {
+			copy := s.Users[i]
+			return &copy
 		}
 	}
 	return nil
@@ -141,49 +153,58 @@ func (s *Storage) NextLinkID() int {
 }
 
 func (s *Storage) AddLink(l models.Link) {
+	s.mu.Lock()
 	s.Links = append(s.Links, l)
+	s.mu.Unlock()
 	s.SaveAll()
 }
 
 func (s *Storage) UpdateLink(id int, originalURL, shortCode string) bool {
+	s.mu.Lock()
 	for i, l := range s.Links {
 		if l.ID == id {
 			s.Links[i].OriginalURL = originalURL
 			s.Links[i].ShortCode = shortCode
+			s.mu.Unlock()
 			s.SaveAll()
 			return true
 		}
 	}
+	s.mu.Unlock()
 	return false
 }
 
 func (s *Storage) DeleteLink(id int) bool {
+	s.mu.Lock()
 	for i, l := range s.Links {
 		if l.ID == id {
 			s.Links = append(s.Links[:i], s.Links[i+1:]...)
-			// Удаляем связанные клики и теги
 			s.deleteClicksByLinkID(id)
 			s.deleteTagsByLinkID(id)
+			s.mu.Unlock()
 			s.SaveAll()
 			return true
 		}
 	}
+	s.mu.Unlock()
 	return false
 }
 
 func (s *Storage) GetLinkByID(id int) *models.Link {
-	for _, l := range s.Links {
-		if l.ID == id {
-			return &l
+	for i := range s.Links {
+		if s.Links[i].ID == id {
+			copy := s.Links[i]
+			return &copy
 		}
 	}
 	return nil
 }
 
 func (s *Storage) GetLinkByShortCode(code string) *models.Link {
-	for _, l := range s.Links {
-		if l.ShortCode == code {
-			return &l
+	for i := range s.Links {
+		if s.Links[i].ShortCode == code {
+			copy := s.Links[i]
+			return &copy
 		}
 	}
 	return nil
@@ -202,7 +223,9 @@ func (s *Storage) NextClickID() int {
 }
 
 func (s *Storage) AddClick(c models.Click) {
+	s.mu.Lock()
 	s.Clicks = append(s.Clicks, c)
+	s.mu.Unlock()
 	s.SaveAll()
 }
 
@@ -239,18 +262,23 @@ func (s *Storage) NextTagID() int {
 }
 
 func (s *Storage) AddTag(t models.Tag) {
+	s.mu.Lock()
 	s.Tags = append(s.Tags, t)
+	s.mu.Unlock()
 	s.SaveAll()
 }
 
 func (s *Storage) DeleteTag(id int) bool {
+	s.mu.Lock()
 	for i, t := range s.Tags {
 		if t.ID == id {
 			s.Tags = append(s.Tags[:i], s.Tags[i+1:]...)
+			s.mu.Unlock()
 			s.SaveAll()
 			return true
 		}
 	}
+	s.mu.Unlock()
 	return false
 }
 
@@ -272,4 +300,21 @@ func (s *Storage) deleteTagsByLinkID(linkID int) {
 		}
 	}
 	s.Tags = filtered
+}
+
+func (s *Storage) deleteUserLinks(userID int) {
+	var keepLinks []models.Link
+	var removedIDs []int
+	for _, l := range s.Links {
+		if l.UserID == userID {
+			removedIDs = append(removedIDs, l.ID)
+		} else {
+			keepLinks = append(keepLinks, l)
+		}
+	}
+	s.Links = keepLinks
+	for _, id := range removedIDs {
+		s.deleteClicksByLinkID(id)
+		s.deleteTagsByLinkID(id)
+	}
 }

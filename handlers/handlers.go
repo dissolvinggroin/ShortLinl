@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -67,6 +68,10 @@ func (a *API) handleUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if strings.TrimSpace(input.Username) == "" {
+			http.Error(w, "username is required", http.StatusBadRequest)
 			return
 		}
 		user := models.User{
@@ -138,8 +143,17 @@ func (a *API) handleLinks(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if strings.TrimSpace(input.OriginalURL) == "" {
+			http.Error(w, "original_url is required", http.StatusBadRequest)
+			return
+		}
 		if input.ShortCode == "" {
-			input.ShortCode = generateCode(a.Store)
+			var err error
+			input.ShortCode, err = generateCode(a.Store)
+			if err != nil {
+				http.Error(w, "failed to generate code", http.StatusInternalServerError)
+				return
+			}
 		}
 		link := models.Link{
 			ID:          a.Store.NextLinkID(),
@@ -202,7 +216,11 @@ func (a *API) handleTags(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		linkIDStr := r.URL.Query().Get("link_id")
 		if linkIDStr != "" {
-			linkID, _ := strconv.Atoi(linkIDStr)
+			linkID, err := strconv.Atoi(linkIDStr)
+			if err != nil {
+				http.Error(w, "invalid link_id", http.StatusBadRequest)
+				return
+			}
 			writeJSON(w, http.StatusOK, a.Store.GetTagsByLinkID(linkID))
 		} else {
 			writeJSON(w, http.StatusOK, a.Store.Tags)
@@ -257,7 +275,11 @@ func (a *API) handleClicks(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, a.Store.Clicks)
 			return
 		}
-		linkID, _ := strconv.Atoi(linkIDStr)
+		linkID, err := strconv.Atoi(linkIDStr)
+		if err != nil {
+			http.Error(w, "invalid link_id", http.StatusBadRequest)
+			return
+		}
 		writeJSON(w, http.StatusOK, a.Store.GetClicksByLinkID(linkID))
 	case http.MethodPost:
 		var input struct {
@@ -283,19 +305,23 @@ func (a *API) handleClicks(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func generateCode(store *storage.Storage) string {
-	const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	for {
-		code := ""
-		t := time.Now().UnixNano()
-		for i := 0; i < 6; i++ {
-			code += string(chars[t%int64(len(chars))])
-			t /= int64(len(chars))
+func generateCode(store *storage.Storage) (string, error) {
+	const chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+	buf := make([]byte, 6)
+	for attempts := 0; attempts < 10; attempts++ {
+		if _, err := rand.Read(buf); err != nil {
+			return "", err
 		}
-		if store.GetLinkByShortCode(code) == nil {
-			return code
+		code := make([]byte, 6)
+		for i, b := range buf {
+			code[i] = chars[int(b)%len(chars)]
+		}
+		s := string(code)
+		if store.GetLinkByShortCode(s) == nil {
+			return s, nil
 		}
 	}
+	return "", fmt.Errorf("failed to generate unique code after 10 attempts")
 }
 
 func StartServer(store *storage.Storage, port int) {

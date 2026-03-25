@@ -36,11 +36,16 @@ function simpleHash(str) {
 function genCode() {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
   const links = load(K_LINKS)
-  let code
+  let code, attempts = 0
   do {
     code = Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
+    if (++attempts > 1000) throw new Error('Не удалось сгенерировать уникальный код')
   } while (links.some(l => l.short_code === code))
   return code
+}
+
+function isSafeUrl(url) {
+  try { return /^https?:\/\//i.test(new URL(url).href) } catch { return false }
 }
 
 // ── redirect handler ─────────────────────────────────────────────────────────
@@ -51,6 +56,7 @@ function RedirectPage() {
 
   useEffect(() => {
     if (!link) return
+    if (!isSafeUrl(link.original_url)) return
     const clicks = load(K_CLICKS)
     save(K_CLICKS, [...clicks, {
       id: nextId(clicks), link_id: link.id,
@@ -101,7 +107,8 @@ function LandingPage({ onAuth }) {
       saveSession(sess); onAuth(sess)
     } else {
       if (users.some(u => u.username === username)) { setError('Такой пользователь уже есть'); return }
-      if (password.length < 4) { setError('Пароль — минимум 4 символа'); return }
+      if (username.trim().length < 3) { setError('Логин — минимум 3 символа'); return }
+      if (password.length < 6) { setError('Пароль — минимум 6 символов'); return }
       const user = { id: nextId(users), username, password: simpleHash(password), created_at: new Date().toISOString() }
       save(K_USERS, [...users, user])
       const sess = { user_id: user.id, username: user.username }
@@ -147,11 +154,11 @@ function LandingPage({ onAuth }) {
           <form onSubmit={submit}>
             <label>
               Имя пользователя
-              <input value={username} onChange={e => setUsername(e.target.value)} autoFocus required autoComplete="username" />
+              <input value={username} onChange={e => setUsername(e.target.value)} autoFocus required autoComplete="username" maxLength={32} />
             </label>
             <label>
               Пароль
-              <input type="password" value={password} onChange={e => setPassword(e.target.value)} required autoComplete={tab === 'login' ? 'current-password' : 'new-password'} />
+              <input type="password" value={password} onChange={e => setPassword(e.target.value)} required autoComplete={tab === 'login' ? 'current-password' : 'new-password'} maxLength={128} />
             </label>
             <button type="submit" className="btn-primary full">
               {tab === 'login' ? 'Войти в аккаунт' : 'Создать аккаунт'}
@@ -254,6 +261,7 @@ function MainApp({ session, onLogout }) {
     let finalUrl = url.trim()
     if (!finalUrl) return
     if (!/^https?:\/\//i.test(finalUrl)) finalUrl = 'https://' + finalUrl
+    if (!isSafeUrl(finalUrl)) return
     const code = genCode()
     const allLinks = load(K_LINKS)
     save(K_LINKS, [...allLinks, { id: nextId(allLinks), short_code: code, original_url: finalUrl, user_id: session.user_id, created_at: new Date().toISOString() }])
@@ -265,7 +273,9 @@ function MainApp({ session, onLogout }) {
   }
 
   function copy() {
-    navigator.clipboard.writeText(result.shortUrl).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) })
+    navigator.clipboard.writeText(result.shortUrl)
+      .then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) })
+      .catch(() => { setCopied(false) })
   }
 
   function deleteLink(id) {
@@ -276,7 +286,9 @@ function MainApp({ session, onLogout }) {
   }
 
   function copyLink(code, id) {
-    navigator.clipboard.writeText(`${BASE_URL}/${code}`).then(() => { setCopiedId(id); setTimeout(() => setCopiedId(null), 2000) })
+    navigator.clipboard.writeText(`${BASE_URL}/${code}`)
+      .then(() => { setCopiedId(id); setTimeout(() => setCopiedId(null), 2000) })
+      .catch(() => { setCopiedId(null) })
   }
 
   function pluralClicks(n) { return n === 1 ? 'клик' : n < 5 ? 'клика' : 'кликов' }
@@ -302,7 +314,7 @@ function MainApp({ session, onLogout }) {
           <h1>Сократи ссылку</h1>
           <p className="app-hero-sub">Вставь длинный URL — получи короткую ссылку мгновенно</p>
           <form className="shorten-row" onSubmit={shorten}>
-            <input className="shorten-input" type="text" placeholder="https://example.com/очень/длинный/путь/здесь" value={url} onChange={e => setUrl(e.target.value)} required />
+            <input className="shorten-input" type="url" placeholder="https://example.com/очень/длинный/путь/здесь" value={url} onChange={e => setUrl(e.target.value)} required maxLength={2048} />
             <button type="submit" className="btn-primary shorten-btn">Сократить →</button>
           </form>
           {result && (
